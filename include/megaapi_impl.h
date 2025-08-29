@@ -5242,6 +5242,7 @@ public:
         error getLastActionedBanner_getua_result(byte* data, unsigned len, MegaRequestPrivate* request);
         void performRequest_enableTestSurveys(MegaRequestPrivate* request);
         error performRequest_getSyncStalls(MegaRequestPrivate* request);
+        bool compareMetaMac(const LocalPath& localPath, const char* fileName, const std::shared_ptr<Node> node);
 };
 
 class MegaHashSignatureImpl

@@ -6575,7 +6575,11 @@ void uploadLocalPath(nodetype_t type, std::string name, const LocalPath& localna
             {
                 if (previousNode->type == FILENODE)
                 {
-                    if (!allowDuplicateVersions && fp.isvalid && previousNode->isvalid && fp == *((FileFingerprint *)previousNode.get()))
+                    // Compare fingerprint then MAC to check whether the local and remote files are identical
+                    if (!allowDuplicateVersions
+                        && fp.isvalid
+                        && previousNode->isvalid && fp == *((FileFingerprint *)previousNode.get())
+                        && CompareLocalFileMetaMacWithNode(fa.get(), previousNode.get()))
                     {
                         cout << "Identical file already exist. Skipping transfer of " << name << endl;
                         return;
@@ -6587,6 +6591,48 @@ void uploadLocalPath(nodetype_t type, std::string name, const LocalPath& localna
                     return;
                 }
             }
+
+            // Look for a remote file anywhere that is identical (fingerprint and MAC)
+            std::shared_ptr<Node> samenode = client->mNodeManager.getNodeByFingerprint(fp);
+
+            // If node with the same fingerprint is found,
+            // compare MAC to double check whether they are identical
+            if (samenode
+                && samenode->nodekey().size()
+                && CompareLocalFileMetaMacWithNode(fa.get(), samenode.get()))
+            {
+                // Do a server-side copy
+                cout << "Identical file is found. Copying remotely..." << endl;
+
+                TreeProcCopy_mcli tc;
+                client->proctree(samenode, &tc, false, true);
+                tc.allocnodes();
+                client->proctree(samenode, &tc, false, true);
+                tc.nn[0].parenthandle = UNDEF;
+
+                SymmCipher key;
+                AttrMap attrs;
+                string attrstring;
+                key.setkey((const byte*)tc.nn[0].nodekey.data(), samenode->type);
+                string sname = name;
+                LocalPath::utf8_normalize(&sname);
+                attrs.map['n'] = sname;
+                attrs.map['c'] = samenode->attrs.map['c'];
+                attrs.getjson(&attrstring);
+                client->makeattr(&key, tc.nn[0].attrstring, attrstring.c_str());
+                if (tc.nn[0].type == FILENODE)
+                {
+                    if (std::shared_ptr<Node> ovn = client->getovnode(parent, &sname))
+                    {
+                        tc.nn[0].ovhandle = ovn->nodeHandle();
+                    }
+                }
+
+                client->putnodes(parent->nodeHandle(), UseLocalVersioningFlag, std::move(tc.nn), nullptr, gNextClientTag++, false);
+
+                return;
+            }
+
             fa.reset();
 
             AppFilePut* f = new AppFilePut(localname, parent ? parent->nodeHandle() : NodeHandle(), targetuser.c_str());

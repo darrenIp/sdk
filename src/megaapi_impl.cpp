@@ -19093,7 +19093,11 @@ unsigned MegaApiImpl::sendPendingTransfers(TransferQueue *queue, MegaRecursiveOp
                              *   - If versioning is disabled, it overwrites the file (old one is deleted permanently).
                              */
                         }
-                        else if (fp_forCloud.isvalid && previousNode->isvalid && fp_forCloud == *((FileFingerprint *)previousNode.get()))
+                        // Compare fingerprint then MAC to check whether the local and remote files are identical
+                        else if (fp_forCloud.isvalid
+                            && previousNode->isvalid
+                            && fp_forCloud == *((FileFingerprint *)previousNode.get())
+                            && compareMetaMac(wLocalPath, fileName, previousNode))
                         {
                             forceToUpload= hasToForceUpload(*previousNode.get(), *transfer);
                             if (!forceToUpload)
@@ -19123,7 +19127,12 @@ unsigned MegaApiImpl::sendPendingTransfers(TransferQueue *queue, MegaRecursiveOp
                     if (!forceToUpload)
                     {
                         std::shared_ptr<Node> samenode = client->mNodeManager.getNodeByFingerprint(fp_forCloud);
-                        if (samenode && samenode->nodekey().size() && !hasToForceUpload(*samenode, *transfer))
+                        // If node with the same fingerprint is found,
+                        // compare MAC to double check whether they are identical
+                        if (samenode
+                            && samenode->nodekey().size()
+                            && compareMetaMac(wLocalPath, fileName, samenode)
+                            && !hasToForceUpload(*samenode, *transfer))
                         {
                             transfer->setState(MegaTransfer::STATE_QUEUED);
                             transferMap[nextTag] = transfer;
@@ -40843,6 +40852,21 @@ void MegaApiImpl::notify_network_activity(int networkActivityChannel,
     event->setNumber("activity_type", networkActivityType);
     event->setNumber("error_code", code);
     fireOnEvent(event);
+}
+
+bool MegaApiImpl::compareMetaMac(const LocalPath& localPath,
+                                 const char* fileName,
+                                 const std::shared_ptr<Node> node)
+{
+    auto fa = client->fsaccess->newfileaccess();
+
+    if (!fa->fopen(localPath, true, false, FSLogging::logOnError))
+    {
+        LOG_err << "Failed to open: " << fileName;
+        return false;
+    }
+
+    return CompareLocalFileMetaMacWithNode(fa.get(), node.get());
 }
 
 } // namespace mega
